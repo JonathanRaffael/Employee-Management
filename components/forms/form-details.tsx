@@ -1649,67 +1649,136 @@ if (response.ok && data.form) {
             </CardContent>
           </Card>
 
-          {/* Supporting Documents */}
-          {formData.type === "leave" && supportingDocuments.hasDocuments && (
-            <Card className="mb-6 print-card">
-              <CardHeader className="bg-slate-50 dark:bg-slate-900/50 border-b pb-3 print-card-header">
-                <CardTitle className="text-base flex items-center gap-2">
-                  <Paperclip className="h-4 w-4 text-teal-500" />
-                  Supporting Documents
-                </CardTitle>
-              </CardHeader>
+          
+{/* Supporting Documents */}
+{formData.type === "leave" && supportingDocuments.hasDocuments && (
+  <Card className="mb-6 print-card">
+    <CardHeader className="bg-slate-50 dark:bg-slate-900/50 border-b pb-3 print-card-header">
+      <CardTitle className="text-base flex items-center gap-2">
+        <Paperclip className="h-4 w-4 text-teal-500" />
+        Supporting Documents
+      </CardTitle>
+    </CardHeader>
 
-              <CardContent className="pt-4 print-card-content">
-                <div className="space-y-3">
-                  {/* Show confirmation that documents were uploaded */}
-                  {supportingDocuments.files.length > 0 && (
-                    <div className="flex items-center gap-3 p-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg">
-                      <div className="flex-shrink-0">
-                        <CheckCircle className="h-5 w-5 text-green-600 dark:text-green-400" />
-                      </div>
-                      <div>
-                        <p className="text-sm font-medium text-green-800 dark:text-green-300">
-                          Supporting Document Submitted
+    <CardContent className="pt-4 print-card-content">
+      <div className="space-y-4">
+
+        {/* Uploaded Documents */}
+        {supportingDocuments.files.length > 0 && (
+          <>
+            <div className="flex items-center gap-3 p-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg">
+              <CheckCircle className="h-5 w-5 text-green-600" />
+              <div>
+                <p className="text-sm font-medium text-green-800 dark:text-green-300">
+                  Supporting Document Submitted
+                </p>
+                <p className="text-xs text-green-600 dark:text-green-400">
+                  {supportingDocuments.files.length} document(s) uploaded
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {supportingDocuments.files.map((doc, index) => {
+                const isImage = doc.fileData?.startsWith("data:image/");
+                const isPdf = doc.fileData?.startsWith("data:application/pdf");
+
+                return (
+                  <div
+                    key={`${doc.fileName}-${index}`}
+                    className="border rounded-lg p-3 bg-white dark:bg-slate-900"
+                  >
+                    <div className="flex items-center gap-2 mb-3">
+                      <FileText className="h-5 w-5 text-teal-600" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium truncate">
+                          {doc.documentType || "Supporting Document"}
                         </p>
-                        <p className="text-xs text-green-600 dark:text-green-400">
-                          {supportingDocuments.files.length} document{supportingDocuments.files.length > 1 ? "s" : ""}{" "}
-                          uploaded:{" "}
-                          {supportingDocuments.files.map((doc: UploadedDocumentFile) => doc.documentType).join(", ")}
-                        </p>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Show document types that were required */}
-                  {supportingDocuments.types.length > 0 && (
-                    <div className="flex flex-wrap gap-2">
-                      {supportingDocuments.types.map((docType: string, index: number) => (
-                        <Badge key={index} className="bg-teal-100 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300">
-                          <Paperclip className="h-3 w-3 mr-1" />
-                          {docType}
-                        </Badge>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Show message if only types selected but no files uploaded */}
-                  {supportingDocuments.types.length > 0 && supportingDocuments.files.length === 0 && (
-                    <div className="flex items-center gap-3 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
-                      <div className="flex-shrink-0">
-                        <Paperclip className="h-5 w-5 text-amber-600 dark:text-amber-400" />
-                      </div>
-                      <div>
-                        <p className="text-sm font-medium text-amber-800 dark:text-amber-300">Documents Required</p>
-                        <p className="text-xs text-amber-600 dark:text-amber-400">
-                          Documents were requested but no files were uploaded
+                        <p className="text-xs text-slate-500 truncate">
+                          {doc.fileName}
                         </p>
                       </div>
                     </div>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
+
+                    {isImage && (
+                      <div className="space-y-2">
+                        <img
+                          src={doc.fileData}
+                          alt={doc.fileName}
+                          className="w-full h-48 object-contain rounded-md border bg-slate-50 cursor-pointer"
+                          onClick={() => setPreviewImage(doc.fileData)}
+                        />
+
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="w-full"
+                          onClick={() => setPreviewImage(doc.fileData)}
+                        >
+                          Preview Image
+                        </Button>
+                      </div>
+                    )}
+
+                    {isPdf && (
+                      <a
+                        href={doc.fileData}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="block text-center p-4 border rounded-md text-sm text-teal-600 hover:bg-teal-50"
+                      >
+                        <FileText className="h-8 w-8 mx-auto mb-2" />
+                        Open PDF Document
+                      </a>
+                    )}
+
+                    {!isImage && !isPdf && (
+                      <p className="text-xs text-amber-600">
+                        Preview unavailable. Unsupported or invalid file format.
+                      </p>
+                    )}
+
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+
+        {/* Required Document Types */}
+        {supportingDocuments.types.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {supportingDocuments.types.map((docType, index) => (
+              <Badge
+                key={index}
+                className="bg-teal-100 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300"
+              >
+                <Paperclip className="h-3 w-3 mr-1" />
+                {docType}
+              </Badge>
+            ))}
+          </div>
+        )}
+
+        {/* No Uploaded Files */}
+        {supportingDocuments.types.length > 0 &&
+          supportingDocuments.files.length === 0 && (
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg">
+              <p className="text-sm font-medium text-amber-800">
+                Documents Required
+              </p>
+              <p className="text-xs text-amber-600">
+                Documents were requested but no files were uploaded.
+              </p>
+            </div>
           )}
+
+      </div>
+    </CardContent>
+  </Card>
+)}
+
 
           {/* Approvals Section - Rendered by the helper function */}
           {renderApprovalSection()}
@@ -2136,14 +2205,12 @@ if (response.ok && data.form) {
           </DialogHeader>
           <div className="flex items-center justify-center overflow-auto">
             {previewImage && (
-              <Image
-                src={previewImage || "/placeholder.svg"}
-                alt="Document Preview"
-                width={800}
-                height={600}
-                className="object-contain max-h-[70vh]"
-              />
-            )}
+  <img
+    src={previewImage}
+    alt="Document Preview"
+    className="max-w-full max-h-[70vh] object-contain rounded-lg"
+  />
+)}
           </div>
         </DialogContent>
       </Dialog>

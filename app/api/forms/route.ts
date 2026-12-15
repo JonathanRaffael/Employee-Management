@@ -15,6 +15,7 @@ interface SessionUser {
   email?: string | null
   image?: string | null
   role: string
+  department?: string | null
 }
 
 interface CustomSession {
@@ -149,11 +150,6 @@ class HighPerformanceCache {
 }
 
 import { formCache, countCache } from "@/lib/form-cache"
-
-setInterval(() => {
-  formCache.clear()
-  countCache.clear()
-}, 120000)
 
 function generateCacheKey(params: URLSearchParams, userId: string, role: string): string {
   const sortedParams = Array.from(params.entries())
@@ -863,8 +859,7 @@ export async function GET(request: Request) {
   const type = searchParams.get("type")
   const timeFilter = searchParams.get("timeFilter")
   const selectedMonthStr = searchParams.get("selectedMonth")
-  const isStatsRequest = request.url.includes("/api/forms/stats")
-  const getAllForms = searchParams.get("getAllForms") === "true" || isStatsRequest
+  const getAllForms = searchParams.get("getAllForms") === "true"
 
   let selectedMonth: { month: number; year: number } | null = null
   if (selectedMonthStr) {
@@ -885,7 +880,7 @@ export async function GET(request: Request) {
   try {
     const whereClause: any = {}
 
-    if (!["ADMIN", "HRD", "SUPERVISOR", "LEADER"].includes(session.user.role)) {
+    if (!["ADMIN", "HRD", "SUPERVISOR", "LEADER"].includes(role || "")) {
       const employee = await prisma.employee.findUnique({
         where: { userId: session.user.id },
         select: { id: true },
@@ -896,6 +891,14 @@ export async function GET(request: Request) {
       }
 
       whereClause.employeeId = employee.id
+    }
+
+    // Leader hanya dapat melihat form dari departemennya sendiri.
+    if (role === "LEADER") {
+      if (!session.user.department) {
+        return NextResponse.json({ data: [], pagination: null })
+      }
+      whereClause.employee = { department: session.user.department }
     }
 
     if (role === "SUPERVISOR") {
@@ -953,8 +956,12 @@ export async function GET(request: Request) {
 
     const department = searchParams.get("department")
     if (department && department !== "all") {
-      whereClause.employee = {
-        department: department,
+      if (role === "LEADER") {
+        if (department !== session.user.department) {
+          return NextResponse.json({ data: [], pagination: null })
+        }
+      } else {
+        whereClause.employee = { department }
       }
     }
 
@@ -1053,9 +1060,10 @@ export async function GET(request: Request) {
     }
 
     let paginationOptions: any = {
-      orderBy: {
-        createdAt: "desc",
-      },
+      orderBy: [
+        { createdAt: "desc" },
+        { id: "desc" },
+      ],
     }
 
     if (getAllForms) {
@@ -1078,54 +1086,35 @@ export async function GET(request: Request) {
       }
     }
 
-    let totalCount = 0
-    if (!getAllForms) {
-      const countCacheKey = `count:${cacheKey}`
-      const cachedCount = countCache.get(countCacheKey)
+    const countCacheKey = `count:${cacheKey}`
+    const cachedCount = getAllForms ? null : countCache.get(countCacheKey)
+    let totalCount: number | null = typeof cachedCount === "number" ? cachedCount : null
 
-      if (cachedCount !== null) {
-        totalCount = cachedCount
-      } else {
-        if (Object.keys(whereClause).length === 0) {
-          try {
-            const result = await prisma.$queryRaw<{ estimated_count: number }[]>`
-              SELECT reltuples::bigint AS estimated_count
-              FROM pg_class
-              WHERE relname = 'Form'
-            `
-            totalCount = Number(result[0]?.estimated_count) || 0
-          } catch {
-            totalCount = await prisma.form.count({ where: whereClause })
-          }
-        } else {
-          totalCount = await prisma.form.count({ where: whereClause })
-        }
-
-        countCache.set(countCacheKey, totalCount)
-      }
-    }
-
-    console.log(whereClause)
-
-    const forms = await prisma.form.findMany({
+    const formsPromise = prisma.form.findMany({
       where: whereClause,
       select: selectClause,
       ...paginationOptions,
     })
 
-    if (isStatsRequest) {
-      formCache.set(cacheKey, forms)
-      return NextResponse.json(forms)
+    const countPromise = !getAllForms && totalCount === null
+      ? prisma.form.count({ where: whereClause })
+      : Promise.resolve(totalCount ?? 0)
+
+    const [forms, counted] = await Promise.all([formsPromise, countPromise])
+
+    if (!getAllForms && totalCount === null) {
+      totalCount = Number(counted) || 0
+      countCache.set(countCacheKey, totalCount)
     }
 
     if (!getAllForms) {
-      const totalPages = Math.ceil(totalCount / validLimit)
+      const totalPages = Math.ceil((totalCount ?? 0) / validLimit)
       const lastForm = forms[forms.length - 1]
 
       const responseData = {
         data: forms,
         pagination: {
-          total: totalCount,
+          total: totalCount ?? 0,
           page: validPage,
           limit: validLimit,
           totalPages: totalPages,

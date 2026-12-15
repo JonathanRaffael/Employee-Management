@@ -901,53 +901,37 @@ const [stats, setStats] = useState<DashboardStats>({
   }
 }, [])
 
+  // Approve: refresh forms dan statistik masing-masing satu kali.
   const handleApprove = useCallback(
-  async (formId: string) => {
-    try {
-      const res = await fetch(`/api/forms/${formId}/approve`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          signature: "HRD",
-          comments: "",
-        }),
-      })
+    async (formId: string) => {
+      try {
+        const res = await fetch(`/api/forms/${formId}/approve`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            signature: "HRD",
+            comments: "",
+          }),
+        })
 
-      if (!res.ok) {
-        throw new Error("Approve failed")
+        if (!res.ok) {
+          const errorData = await res.json().catch(() => null)
+          throw new Error(errorData?.error || errorData?.message || "Approve failed")
+        }
+
+        dashboardCache.clear()
+
+        await Promise.all([
+          fetchForms(pagination.page, debouncedFilters),
+          fetchStats(),
+        ])
+      } catch (err) {
+        console.error("Approve error:", err)
+        alert(err instanceof Error ? err.message : "Failed to approve form")
       }
-
-      const result = await res.json()
-      dashboardCache.clear()
-
-await fetchForms(pagination.page)
-await fetchStats()
-
-
-      // 🔥 SATU-SATUNYA SOURCE OF TRUTH SETELAH APPROVE
-      setForms((prev) =>
-        prev.map((f) =>
-          f.id === formId
-            ? {
-                ...f,
-                ...result.form,
-              }
-            : f
-        )
-      )
-
-      // optional: clear FE cache biar fetch selanjutnya bersih
-      dashboardCache.clear()
-
-      // ❌ JANGAN FETCH ULANG DI SINI
-      // ❌ JANGAN fetchForms(...)
-    } catch (err) {
-      console.error("Approve error:", err)
-      alert("Failed to approve form")
-    }
-  },
-  [] // 🔥 fetchForms & pagination TIDAK DIBUTUHKAN
-)
+    },
+    [fetchForms, fetchStats, pagination.page, debouncedFilters],
+  )
 
   // ✅ Memoized filter update functions
   const updateFilters = useCallback((newFilters: Partial<DashboardFilters>) => {
@@ -962,28 +946,20 @@ await fetchStats()
     [updateFilters],
   )
 
-  // ✅ FIXED: Improved handlePageChange function
+  // Ubah halaman saja. useEffect di bawah yang akan menjalankan fetch,
+  // sehingga tidak ada request ganda dari handler dan useEffect.
   const handlePageChange = useCallback(
     (newPage: number) => {
-      console.log("🔄 Page change requested:", newPage)
-      console.log("📊 Current pagination:", pagination)
-
-      // ✅ Validate page number
-      if (newPage < 1 || newPage > pagination.totalPages) {
-        console.warn("⚠️ Invalid page number:", newPage)
+      if (newPage < 1 || newPage > pagination.totalPages || newPage === pagination.page) {
         return
       }
 
-      // ✅ Update pagination state first
       setPagination((prev) => ({
         ...prev,
         page: newPage,
       }))
-
-      // ✅ Fetch data for the new page
-      fetchForms(newPage, debouncedFilters) // Force refresh for page changes
     },
-    [fetchForms, debouncedFilters, pagination],
+    [pagination.page, pagination.totalPages],
   )
 
   // ✅ Memoized delete functions
@@ -993,13 +969,8 @@ await fetchStats()
   }, [])
 
   const handleViewForm = useCallback(
-    async (formId: string) => {
+    (formId: string) => {
       setViewingFormId(formId)
-
-      // Show loading for a brief moment to provide user feedback
-      await new Promise((resolve) => setTimeout(resolve, 300))
-
-      // Navigate to form details
       router.push(`/dashboard/form/${formId}`)
     },
     [router],
@@ -1029,8 +1000,11 @@ await fetchStats()
         setShowDeleteDialog(false)
         setFormToDelete(null)
 
-        // Refetch data to ensure consistency
-        fetchForms(pagination.page, debouncedFilters)
+        // Refresh daftar dan statistik setelah penghapusan berhasil.
+        await Promise.all([
+          fetchForms(pagination.page, debouncedFilters),
+          fetchStats(),
+        ])
       } else {
         throw new Error("Failed to delete form")
       }
@@ -1040,7 +1014,7 @@ await fetchStats()
     } finally {
       setIsDeleting(false)
     }
-  }, [formToDelete, pagination.page, debouncedFilters, fetchForms])
+  }, [formToDelete, pagination.page, debouncedFilters, fetchForms, fetchStats])
 
   const cancelDelete = useCallback(() => {
     setShowDeleteDialog(false)
@@ -1101,20 +1075,17 @@ await fetchStats()
     window.location.href = buildExportUrl("pdf", "overtime")
   }, [buildExportUrl])
 
-  // ✅ FIXED: Effects with proper dependencies
+  // Fetch daftar form saat filter atau halaman berubah.
+  // fetchStats dipisahkan agar tidak dipanggil setiap kali tab/halaman berubah.
   useEffect(() => {
-  fetchForms(pagination.page, debouncedFilters)
-  fetchStats()
-}, [
-  debouncedFilters.activeTab,
-  debouncedFilters.timeFilter,
-  debouncedFilters.selectedMonth,
-  debouncedFilters.departmentFilter,
-  debouncedFilters.requestTypeFilter,
-  pagination.page,
-  fetchForms,
-  fetchStats,
-])
+    fetchForms(pagination.page, debouncedFilters)
+  }, [fetchForms, pagination.page, debouncedFilters])
+
+  // Statistik hanya diambil saat dashboard pertama kali dibuka.
+  // Setelah approve/delete, statistik diperbarui secara eksplisit.
+  useEffect(() => {
+    fetchStats()
+  }, [fetchStats])
   
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-900">

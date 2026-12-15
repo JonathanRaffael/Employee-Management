@@ -572,7 +572,11 @@ const alreadyApprovedByMe = useMemo(() => {
 })
 
 if (!response.ok) {
-  throw new Error("Approve failed")
+  const errorData = await response.json().catch(() => ({}))
+
+  throw new Error(
+    errorData.error || errorData.message || "Approve failed"
+  )
 }
 
 // 🔥 INI YANG SELAMA INI HILANG

@@ -989,6 +989,17 @@ export default function LeaveFormComponent({ user }: LeaveFormProps) {
 
       if (!validateCurrentStep()) return
 
+      // A leave form must always be linked to the employee selected from the DB list.
+      // Never fall back to the logged-in user's employee ID (that may be the Leader).
+      if (!formState.selectedEmployee?.id) {
+        toast({
+          title: "Employee Required",
+          description: "Please select an employee from the employee search list.",
+          variant: "destructive",
+        })
+        return
+      }
+
       dispatch({ type: "SET_IS_SUBMITTING", payload: true })
 
       try {
@@ -1043,7 +1054,7 @@ export default function LeaveFormComponent({ user }: LeaveFormProps) {
             }),
           },
           signature,
-          employeeId: formState.selectedEmployee?.id || user?.employee?.id,
+          employeeId: formState.selectedEmployee.id,
           createdById: user?.id,
           supportingDocuments: formState.selectedSupportingDocuments,
           jumlahHariCuti: daysRequested,

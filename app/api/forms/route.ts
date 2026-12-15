@@ -570,51 +570,57 @@ export async function POST(request: Request) {
       delete formData.leaveBalance
     }
 
-    // =========================
-    // EMPLOYEE LOOKUP
-    // =========================
-    // For leave forms, employeeId comes from the employee selected in
-    // the Leave Form UI. createdBy remains the authenticated user below.
-    // For other form types (and older leave-form clients), retain the
-    // existing behavior of associating the form with the logged-in user.
-    const requestedEmployeeId =
-      data.type === "leave" && typeof data.employeeId === "string"
-        ? data.employeeId.trim()
-        : ""
+    
+// =========================
+// EMPLOYEE LOOKUP
+// =========================
 
-    let employee = requestedEmployeeId
-      ? await prisma.employee.findUnique({
-          where: { id: requestedEmployeeId },
-        })
-      : await prisma.employee.findUnique({
-          where: { userId: user.id },
-        })
+const isLeaveForm = data.type === "leave"
 
-    if (requestedEmployeeId && !employee) {
-      return NextResponse.json(
-        { error: "Selected employee was not found. Please refresh the employee list and try again." },
-        { status: 404 },
-      )
-    }
+const requestedEmployeeId =
+  isLeaveForm && typeof data.employeeId === "string"
+    ? data.employeeId.trim()
+    : ""
 
-    // Keep legacy behavior for submissions that do not send employeeId.
-    if (!employee) {
-      const employeeCount = await prisma.employee.count()
-      const employeeCode = `EMP${String(employeeCount + 1).padStart(4, "0")}`
+// Pengajuan cuti wajib membawa Employee ID yang dipilih.
+if (isLeaveForm && !requestedEmployeeId) {
+  return NextResponse.json(
+    { error: "Employee ID is required for leave submission." },
+    { status: 400 }
+  )
+}
 
-      employee = await prisma.employee.create({
-        data: {
-          userId: user.id,
-          employeeCode,
-          name: user.name ?? "Unknown",
-          department: user.department ?? "Unknown",
-          position: user.position ?? "Unknown",
-          isActive: true,
-        },
-      })
+let employee = requestedEmployeeId
+  ? await prisma.employee.findUnique({
+      where: { id: requestedEmployeeId },
+    })
+  : await prisma.employee.findUnique({
+      where: { userId: user.id },
+    })
 
-      console.log(`✅ Created Employee ${employee.employeeCode} for user ${user.id}`)
-    }
+if (!employee) {
+  return NextResponse.json(
+    {
+      error: "Selected employee was not found. Please refresh the employee list and try again.",
+    },
+    { status: 404 }
+  )
+}
+
+// Leader hanya boleh mengajukan cuti untuk karyawan departemennya.
+if (
+  isLeaveForm &&
+  (user.role ?? "").toUpperCase() === "LEADER" &&
+  employee.department !== user.department
+) {
+  return NextResponse.json(
+    {
+      error: "You can only submit leave requests for employees in your department.",
+    },
+    { status: 403 }
+  )
+}
+
 
     /* =================================================
    LEAVE CALCULATION

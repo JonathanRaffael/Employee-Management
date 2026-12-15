@@ -246,16 +246,9 @@ export async function PATCH(
           throw new Error("Invalid leave date")
         }
 
-        const leaveYear = leaveDates[0].getUTCFullYear()
-
-        // Untuk sementara, satu pengajuan harus berada dalam satu tahun kalender
-        if (
-          leaveDates.some((date) => date.getUTCFullYear() !== leaveYear)
-        ) {
-          throw new Error(
-            "Annual Leave spanning multiple calendar years is not supported"
-          )
-        }
+        // Tentukan tahun saldo berdasarkan tanggal pertama cuti.
+// Pengajuan lintas tahun tetap diperbolehkan.
+const leaveYear = leaveDates[0].getUTCFullYear()
 
         // 6. Ambil saldo karyawan
         const balance = await tx.leaveBalance.findUnique({

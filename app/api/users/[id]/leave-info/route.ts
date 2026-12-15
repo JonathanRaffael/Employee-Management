@@ -7,9 +7,8 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params
-  const year = new Date().getFullYear()
 
-  // 1. Employee by UNIQUE userId
+  // 1. Cari employee berdasarkan userId
   const employee = await prisma.employee.findUnique({
     where: { userId: id },
     select: {
@@ -26,21 +25,24 @@ export async function GET(
     )
   }
 
-  // 2. Leave balance by UNIQUE (employeeId, year)
-  const leaveBalance = await prisma.leaveBalance.findUnique({
+  // 2. Ambil saldo berjalan karyawan.
+  // Tidak bergantung pada tahun kalender.
+  const leaveBalance = await prisma.leaveBalance.findFirst({
     where: {
-      employeeId_year: {
-        employeeId: employee.id,
-        year,
-      },
+      employeeId: employee.id,
+    },
+    orderBy: {
+      year: "asc",
     },
     select: {
+      id: true,
+      year: true,
       total: true,
       used: true,
     },
   })
 
-  // 3. Convert Prisma.Decimal to number
+  // 3. Konversi Prisma Decimal ke number
   const total = Number(leaveBalance?.total ?? 0)
   const used = Number(leaveBalance?.used ?? 0)
   const remaining = Math.max(total - used, 0)
@@ -49,7 +51,6 @@ export async function GET(
   return NextResponse.json({
     employee,
     leave: {
-      year,
       total,
       used,
       remaining,

@@ -251,18 +251,21 @@ export async function PATCH(
 const leaveYear = leaveDates[0].getUTCFullYear()
 
         // 6. Ambil saldo karyawan
-        const balance = await tx.leaveBalance.findUnique({
+        
+        // 6. Ambil saldo berjalan karyawan.
+        // Tidak bergantung pada tahun pengajuan cuti.
+        const balance = await tx.leaveBalance.findFirst({
           where: {
-            employeeId_year: {
-              employeeId: form.employeeId,
-              year: leaveYear,
-            },
+            employeeId: form.employeeId,
+          },
+          orderBy: {
+            year: "asc",
           },
         })
 
         if (!balance) {
           throw new Error(
-            `Leave balance for year ${leaveYear} was not found`
+            "Employee leave balance was not found"
           )
         }
 
@@ -279,8 +282,6 @@ const leaveYear = leaveDates[0].getUTCFullYear()
         balanceId = balance.id
 
         // 7. Catat transaksi pemotongan
-        // formId bersifat UNIQUE sehingga satu form tidak bisa
-        // menghasilkan dua transaksi deduction.
         await tx.leaveTransaction.create({
           data: {
             balanceId: balance.id,
@@ -303,6 +304,7 @@ const leaveYear = leaveDates[0].getUTCFullYear()
           },
         })
       }
+
 
       // 9. Update approval HRD
       await tx.approval.update({

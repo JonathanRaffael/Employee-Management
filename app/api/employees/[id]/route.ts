@@ -46,8 +46,40 @@ function errorResponse(message: string, status: number) {
 const normalizeRole = (role?: string | null) =>
   role?.toUpperCase() ?? ""
 
+class RouteError extends Error {
+  status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
+
+// Ambil satu saldo berjalan.
+// Jika ditemukan lebih dari satu record, hentikan proses
+// agar tidak salah memilih saldo karyawan.
+async function getActiveLeaveBalance(
+  db: typeof prisma | Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
+  employeeId: string
+) {
+  const balances = await db.leaveBalance.findMany({
+    where: { employeeId },
+    orderBy: { year: "asc" },
+    take: 2,
+  })
+
+  if (balances.length > 1) {
+    throw new RouteError(
+      "Employee has multiple leave balance records. Please reconcile the balances first.",
+      409
+    )
+  }
+
+  return balances[0] ?? null
+}
+
 // ========================================
-// GET EMPLOYEE DETAIL + LEAVE BALANCE
+// GET EMPLOYEE DETAIL + ONGOING LEAVE BALANCE
 // ========================================
 
 export async function GET(
@@ -56,7 +88,6 @@ export async function GET(
 ) {
   try {
     const { id } = await context.params
-    const year = new Date().getFullYear()
 
     const employee = await prisma.employee.findUnique({
       where: { id },
@@ -67,14 +98,10 @@ export async function GET(
       return errorResponse("Employee not found", 404)
     }
 
-    const leaveBalance = await prisma.leaveBalance.findUnique({
-      where: {
-        employeeId_year: {
-          employeeId: id,
-          year,
-        },
-      },
-    })
+    const leaveBalance = await getActiveLeaveBalance(
+      prisma,
+      id
+    )
 
     const total = Number(leaveBalance?.total ?? 0)
     const used = Number(leaveBalance?.used ?? 0)
@@ -82,7 +109,9 @@ export async function GET(
     return NextResponse.json({
       employee,
       leave: {
-        year,
+        // Tahun ini hanya menjadi identitas record lama,
+        // bukan penentu saldo cuti yang aktif.
+        year: leaveBalance?.year ?? new Date().getFullYear(),
         total,
         used,
         remaining: total - used,
@@ -90,6 +119,10 @@ export async function GET(
     })
   } catch (error) {
     console.error("[GET EMPLOYEE]", error)
+
+    if (error instanceof RouteError) {
+      return errorResponse(error.message, error.status)
+    }
 
     return errorResponse(
       "Failed to retrieve employee information",
@@ -99,7 +132,8 @@ export async function GET(
 }
 
 // ========================================
-// PATCH EMPLOYEE + LEAVE BALANCE + STATUS
+// PATCH EMPLOYEE + ONGOING LEAVE BALANCE
+// ADMIN & HRD ONLY
 // ========================================
 
 export async function PATCH(
@@ -107,8 +141,18 @@ export async function PATCH(
   context: RouteContext
 ) {
   try {
-    const { id } = await context.params
+    // Authentication and authorization
+    const session = (await getServerSession(
+      authOptions
+    )) as CustomSession | null
 
+    const role = normalizeRole(session?.user?.role)
+
+    if (!session || !["ADMIN", "HRD"].includes(role)) {
+      return errorResponse("Forbidden", 403)
+    }
+
+    const { id } = await context.params
     const body = (await req.json()) as EmployeePatchBody
 
     if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -165,11 +209,11 @@ export async function PATCH(
       employeeData.isActive = body.isActive
     }
 
-    // Validate leave balance
+    // Validate leave input
     let leaveInput: {
       year: number
-      total: number
-      used: number
+      total?: number
+      used?: number
     } | null = null
 
     if (body.leave !== undefined) {
@@ -183,51 +227,52 @@ export async function PATCH(
 
       const { year, total, used } = body.leave
 
-      const targetYear = year ?? new Date().getFullYear()
+      const requestedYear = year ?? new Date().getFullYear()
 
       if (
-        !Number.isInteger(targetYear) ||
-        targetYear < 2000 ||
-        targetYear > 2100
+        !Number.isInteger(requestedYear) ||
+        requestedYear < 2000 ||
+        requestedYear > 2100
       ) {
         return errorResponse("Invalid leave year", 400)
       }
 
-      const existingBalance = await prisma.leaveBalance.findUnique({
-        where: {
-          employeeId_year: {
-            employeeId: id,
-            year: targetYear,
-          },
-        },
-      })
+      if (
+        total !== undefined &&
+        (!Number.isInteger(total) || total < 0)
+      ) {
+        return errorResponse(
+          "Leave total must be a non-negative whole number",
+          400
+        )
+      }
+
+      if (
+        used !== undefined &&
+        (!Number.isInteger(used) || used < 0)
+      ) {
+        return errorResponse(
+          "Used leave must be a non-negative whole number",
+          400
+        )
+      }
+
+      // Do not use the requested year to select an existing balance.
+      // Existing balance remains the employee's ongoing balance.
+      const activeBalance = await getActiveLeaveBalance(
+        prisma,
+        id
+      )
 
       const nextTotal =
         total !== undefined
           ? total
-          : Number(existingBalance?.total ?? 0)
+          : Number(activeBalance?.total ?? 0)
 
       const nextUsed =
         used !== undefined
           ? used
-          : Number(existingBalance?.used ?? 0)
-
-      if (
-        !Number.isInteger(nextTotal) ||
-        !Number.isInteger(nextUsed)
-      ) {
-        return errorResponse(
-          "Leave total and used must be whole numbers",
-          400
-        )
-      }
-
-      if (nextTotal < 0 || nextUsed < 0) {
-        return errorResponse(
-          "Leave values cannot be negative",
-          400
-        )
-      }
+          : Number(activeBalance?.used ?? 0)
 
       if (nextUsed > nextTotal) {
         return errorResponse(
@@ -237,9 +282,9 @@ export async function PATCH(
       }
 
       leaveInput = {
-        year: targetYear,
-        total: nextTotal,
-        used: nextUsed,
+        year: activeBalance?.year ?? requestedYear,
+        total,
+        used,
       }
     }
 
@@ -267,24 +312,45 @@ export async function PATCH(
       let leave = null
 
       if (leaveInput) {
-        const balance = await tx.leaveBalance.upsert({
-          where: {
-            employeeId_year: {
-              employeeId: id,
-              year: leaveInput.year,
-            },
-          },
-          create: {
-            employeeId: id,
-            year: leaveInput.year,
-            total: leaveInput.total,
-            used: leaveInput.used,
-          },
-          update: {
-            total: leaveInput.total,
-            used: leaveInput.used,
-          },
-        })
+        // Re-read the active balance inside the transaction.
+        const activeBalance = await getActiveLeaveBalance(
+          tx,
+          id
+        )
+
+        const nextTotal =
+          leaveInput.total !== undefined
+            ? leaveInput.total
+            : Number(activeBalance?.total ?? 0)
+
+        const nextUsed =
+          leaveInput.used !== undefined
+            ? leaveInput.used
+            : Number(activeBalance?.used ?? 0)
+
+        if (nextUsed > nextTotal) {
+          throw new RouteError(
+            "Used leave cannot exceed total leave",
+            400
+          )
+        }
+
+        const balance = activeBalance
+          ? await tx.leaveBalance.update({
+              where: { id: activeBalance.id },
+              data: {
+                total: nextTotal,
+                used: nextUsed,
+              },
+            })
+          : await tx.leaveBalance.create({
+              data: {
+                employeeId: id,
+                year: leaveInput.year,
+                total: nextTotal,
+                used: nextUsed,
+              },
+            })
 
         const total = Number(balance.total)
         const used = Number(balance.used)
@@ -308,6 +374,10 @@ export async function PATCH(
     })
   } catch (error) {
     console.error("[PATCH EMPLOYEE]", error)
+
+    if (error instanceof RouteError) {
+      return errorResponse(error.message, error.status)
+    }
 
     return errorResponse(
       "Failed to update employee information",
@@ -374,9 +444,7 @@ export async function DELETE(
       )
     }
 
-    // Delete employee and related leave balances atomically
     await prisma.$transaction(async (tx) => {
-      // Recheck historical relations before deletion
       const currentEmployee = await tx.employee.findUnique({
         where: { id },
         select: {

@@ -116,12 +116,16 @@ export async function GET() {
     const role = session.user.role?.toUpperCase() || ""
     const where: Record<string, any> = {}
 
-    // Keep the same visibility rules as /api/forms.
+    
+    // Visibility rules:
+    // Leader hanya melihat statistik form yang dibuat olehnya,
+    // tanpa batasan departemen karyawan.
     if (role === "LEADER") {
-      if (!session.user.department) {
-        return NextResponse.json(emptyStats())
+      where.createdBy = {
+        is: {
+          id: session.user.id,
+        },
       }
-      where.employee = { department: session.user.department }
     } else if (role === "SUPERVISOR") {
       where.type = "overtime"
     } else if (role !== "ADMIN" && role !== "HRD") {
@@ -136,6 +140,7 @@ export async function GET() {
 
       where.employeeId = employee.id
     }
+
 
     const cacheKey = `stats:${session.user.id}:${role}:${session.user.department || ""}`
     const cached = statsCache.get(cacheKey)

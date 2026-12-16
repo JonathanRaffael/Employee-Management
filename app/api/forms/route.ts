@@ -607,19 +607,13 @@ if (!employee) {
   )
 }
 
-// Leader hanya boleh mengajukan cuti untuk karyawan departemennya.
-if (
-  isLeaveForm &&
-  (user.role ?? "").toUpperCase() === "LEADER" &&
-  employee.department !== user.department
-) {
-  return NextResponse.json(
-    {
-      error: "You can only submit leave requests for employees in your department.",
-    },
-    { status: 403 }
-  )
-}
+// Debug department sebelum validasi
+console.log("[DEPARTMENT CHECK]", {
+  employeeDepartment: employee.department,
+  userDepartment: user.department,
+  userRole: user.role,
+  isSameDepartment: employee.department === user.department,
+})
 
 
     /* =================================================
@@ -899,13 +893,17 @@ export async function GET(request: Request) {
       whereClause.employeeId = employee.id
     }
 
-    // Leader hanya dapat melihat form dari departemennya sendiri.
-    if (role === "LEADER") {
-      if (!session.user.department) {
-        return NextResponse.json({ data: [], pagination: null })
-      }
-      whereClause.employee = { department: session.user.department }
-    }
+    
+// Leader hanya melihat form yang dibuat oleh dirinya sendiri,
+// tanpa membatasi departemen karyawan yang diajukan.
+if (role === "LEADER") {
+  whereClause.createdBy = {
+    is: {
+      id: session.user.id,
+    },
+  }
+}
+
 
     if (role === "SUPERVISOR") {
       whereClause.type = "overtime"
@@ -960,16 +958,15 @@ export async function GET(request: Request) {
       }
     }
 
-    const department = searchParams.get("department")
-    if (department && department !== "all") {
-      if (role === "LEADER") {
-        if (department !== session.user.department) {
-          return NextResponse.json({ data: [], pagination: null })
-        }
-      } else {
-        whereClause.employee = { department }
-      }
-    }
+    
+const department = searchParams.get("department")
+
+if (department && department !== "all") {
+  whereClause.employee = {
+    department: department,
+  }
+}
+
 
     const cacheKey = generateCacheKey(searchParams, session.user.id, role || "UNKNOWN")
 
